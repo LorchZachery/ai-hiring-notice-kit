@@ -1,12 +1,14 @@
 # AI Hiring Notice Kit: Colorado SB 26-189, California ADMT, Illinois and NYC AI Hiring Notices and Rejection Letters
 
-An open-source **AI agent skill** for employers that use AI or automated tools to screen, score, rank or reject job applicants. Tell your AI assistant which tools you use and where your applicants live, and it checks each tool against the new rules, most of which start **January 1, 2027**, then writes the notices, the 30-day Colorado rejection letters for every rejected applicant in your ATS export, a rights and requests page, and a deadline tracker.
+An open-source **AI agent skill** for Claude, ChatGPT, Codex and other agents, for employers that use AI in hiring: AI or automated tools that screen, score, rank or reject job applicants. Tell your AI assistant which tools you use and where your applicants live, and it checks each tool against the new rules, most of which start **January 1, 2027**, then writes the notices, the 30-day Colorado rejection letters for every rejected applicant in your ATS export, a rights and requests page, and a deadline tracker.
 
 The rules are newer than most AI models, and the details matter (15, 30, 45 and 10-day clocks, what a rejection letter must say about the tool's role, when a human in the loop counts). This skill gives the assistant **the rules as checked against the primary sources** and **tested Python scripts** that do the reading and the date math, so it doesn't improvise them.
 
 > **Not legal advice.** The kit drafts documents and summarizes what the rules say as of the date in [laws.md](skills/ai-hiring-notice-kit/references/laws.md). It never tells you that you comply or are exempt. Have an employment lawyer review everything before you use it.
 
 Works with **Claude Code, Claude.ai, ChatGPT, OpenAI Codex, Cursor, GitHub Copilot, Gemini CLI** and any agent that supports the open [Agent Skills](https://agentskills.io) format. The scripts are plain Python 3.9+ with no dependencies, and work offline on your own files.
+
+**Guide and FAQ:** [lorchlabs.com/skills/ai-hiring-notice-kit](https://lorchlabs.com/skills/ai-hiring-notice-kit)
 
 ## Questions it answers
 
@@ -19,7 +21,7 @@ Probably, under Colorado's presumption: a score or ranking the hiring manager se
 ### How do I write the rejection letter Colorado requires?
 `adverse_letters.py answers.json --ats candidates.csv` writes one letter per rejected Colorado applicant in a Greenhouse, Lever, Workable or BambooHR export, with the decision, the tool's specific role (including human reviewers, automatic denial factors and incomplete information), how to request more information, and the person's rights, plus the send-by date. Reasons come only from you or your export's rejection-reason column; missing ones stay as a bracket to fill.
 
-### What notices do California, Illinois and New York City require?
+### What notices do California, Illinois and NYC (Local Law 144) require?
 California's CCPA automated decisionmaking rules (2027-01-01) need a Pre-use Notice, an opt-out or a qualifying exception, and access requests, when a tool decides without qualifying human involvement. Illinois (HB 3773, since 2026) requires notice whenever AI is used in employment decisions, and consent before AI analyzes video interviews. NYC Local Law 144 needs a bias audit within a year and notice 10 business days before use. `make_kit.py` writes the drafts each law in play asks for.
 
 ### How do I track the deadlines?
