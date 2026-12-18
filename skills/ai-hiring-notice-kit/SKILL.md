@@ -47,12 +47,12 @@ Scripts are in `scripts/`. Every script takes `--help` and `--json`.
    - one person: `python3 scripts/adverse_letters.py answers.json --tool "Match Score" --person "Ana Ruiz" --decided 2027-01-12 --role "Dental Hygienist" --reason "<their words>"`
    - a whole ATS export: `python3 scripts/adverse_letters.py answers.json --ats candidates.csv --tool "Match Score" --today YYYY-MM-DD`
    It writes one letter per rejected Colorado applicant (`--places CO,unknown` to include rows without a location),
-   flags overdue ones, and writes `decisions-log.csv`. Only employer rejections count: declined offers, withdrawals,
+   flags overdue ones, and adds the decisions to the kit's `ai-hiring-kit/logs/decisions-log.csv` (or `--log PATH`; existing rows are never overwritten, and re-running doesn't add duplicates). Only employer rejections count: declined offers, withdrawals,
    hires and "not rejected" rows are skipped, and archived rows with no archive reason are listed for the user to
    check. Decisions before 2027-01-01 are skipped (Colorado covers decisions on or after it). Add
    `--automatic-denial` or `--incomplete` only when the user says those caused the outcome (Colorado requires
    saying so); never assume a knockout tool decided alone. Give the send-by dates.
-5. **Track.** `python3 scripts/deadlines.py logs/requests-log.csv logs/decisions-log.csv --today YYYY-MM-DD` lists
+5. **Track.** `python3 scripts/deadlines.py ai-hiring-kit/logs/requests-log.csv ai-hiring-kit/logs/decisions-log.csv --today YYYY-MM-DD` lists
    every open request and unsent disclosure by due date (exit code 1 when something is overdue). For one request:
    `--type human_review --law CO --received 2027-01-05`. NYC notice lead time: `--type notice --law NYC
    --received <planned first-use date>` gives the latest date to notify candidates.
@@ -94,5 +94,8 @@ route are excluded.
   or include them with `--places CO,unknown` and say so.
 - Video interviews or facial recognition: Illinois and Maryland go by where the **job** is based. Set
   `employer.jobs_in`; without it those readings stay "possibly covered".
+- "decision date comes from the 'Last activity' column": that date can move after the decision, so deadlines
+  may be late. Ask for an export with a rejection-date column, or check the dates with the user.
+- Re-running `make_kit.py` keeps existing logs; it only rewrites the documents.
 - A tool the user isn't sure about: run the check both ways (`human_review` glance vs independent) and show the
   difference.

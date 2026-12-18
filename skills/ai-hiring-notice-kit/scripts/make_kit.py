@@ -18,7 +18,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hiringlib import (DISCLAIMER, LAST_CHECKED, LAWS, InputError, brackets, fill, inventory,  # noqa: E402
-                       laws_in_play, load_answers, md_table, md_to_html, today_arg, write_text)
+                       laws_in_play, load_answers, md_table, md_to_html, protect, today_arg, unprotect,
+                       write_text)
 
 DRAFT = (f"> DRAFT for legal review. {DISCLAIMER} Remove this box before publishing.")
 
@@ -307,7 +308,14 @@ def csv_text(cols):
     return buf.getvalue()
 
 
+def _protect_tool(t):
+    """Braces in the user's own words (tool names, knockout rules) must not be read as {placeholders}."""
+    return {k: (protect(v) if isinstance(v, str) else [protect(x) for x in v] if isinstance(v, list) else v)
+            for k, v in t.items()}
+
+
 def build(answers, out_dir, only=None, fmt=("md", "html"), today=None):
+    answers = dict(answers, tools=[_protect_tool(t) for t in answers["tools"]])
     emp = answers["employer"]
     laws = laws_in_play(answers, today)
     if only:
@@ -342,7 +350,7 @@ def build(answers, out_dir, only=None, fmt=("md", "html"), today=None):
         docs["logs/human-review-record"] = review_record()
     written, fills = [], {}
     for name, md in docs.items():
-        text = fill(md, vals)
+        text = unprotect(fill(md, vals))
         fills[name] = brackets(text)
         if "md" in fmt:
             write_text(os.path.join(out_dir, name + ".md"), text)
@@ -351,10 +359,16 @@ def build(answers, out_dir, only=None, fmt=("md", "html"), today=None):
             title = text.splitlines()[0].lstrip("# ").strip()
             write_text(os.path.join(out_dir, name + ".html"), md_to_html(text, title))
             written.append(name + ".html")
+    kept = []
     if laws:
-        write_text(os.path.join(out_dir, "logs/requests-log.csv"), csv_text(REQ_COLS))
-        write_text(os.path.join(out_dir, "logs/decisions-log.csv"), csv_text(DEC_COLS))
-        written += ["logs/requests-log.csv", "logs/decisions-log.csv"]
+        # The logs are the employer's records (3 years in Colorado): never overwrite one that exists.
+        for name, cols in (("logs/requests-log.csv", REQ_COLS), ("logs/decisions-log.csv", DEC_COLS)):
+            path = os.path.join(out_dir, name)
+            if os.path.exists(path) and os.path.getsize(path):
+                kept.append(name)
+            else:
+                write_text(path, csv_text(cols))
+            written.append(name)
     idx = ["# AI hiring notice kit for " + str(emp.get("name")), "", f"> {DISCLAIMER}", "",
            f"Rules checked {LAST_CHECKED}. Laws in play: " + (", ".join(LAWS[x]["short"] for x in laws) or "none") + ".",
            "", "## Files", ""] + [f"- {w}" for w in written]
@@ -363,7 +377,7 @@ def build(answers, out_dir, only=None, fmt=("md", "html"), today=None):
         idx += ["", "## Still to fill in", ""] + [f"- {n}: " + ", ".join(f) for n, f in todo.items()]
     idx += ["", "Have counsel review every file before publishing or sending.", ""]
     write_text(os.path.join(out_dir, "README.md"), "\n".join(idx))
-    return {"output": out_dir, "laws": laws, "files": ["README.md"] + written, "to_fill": todo}
+    return {"output": out_dir, "laws": laws, "files": ["README.md"] + written, "to_fill": todo, "logs_kept": kept}
 
 
 def main(argv=None):
@@ -403,6 +417,8 @@ def main(argv=None):
     print(f"# Kit written to {res['output']}/\n\n> {DISCLAIMER}\n")
     print("Laws in play: " + (", ".join(LAWS[x]["short"] for x in res["laws"]) or "none (nothing written but README)"))
     print("\n" + "\n".join(f"- {f}" for f in res["files"]))
+    if res["logs_kept"]:
+        print("\nKept your existing " + ", ".join(res["logs_kept"]) + " (not overwritten).")
     if res["to_fill"]:
         print("\n## Still to fill in\n")
         for n, f in res["to_fill"].items():

@@ -21,26 +21,12 @@ import sys
 import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from hiringlib import (DISCLAIMER, InputError, brackets, deadline, fill, load_answers, md_table,  # noqa: E402
-                       md_to_html, parse_date, place_code, read_ats, reading, today_arg, write_text)
+from hiringlib import (DISCLAIMER, InputError, brackets, csv_safe, deadline, fill, load_answers,  # noqa: E402
+                       md_table, md_to_html, parse_date, place_code, protect, read_ats, reading, today_arg,
+                       unprotect, write_text)
 from lawdata import LAWS, PLACE_LAWS  # noqa: E402
 
 CO_START = parse_date(LAWS["CO"]["effective"])   # decisions on or after this date
-LB, RB = "\ue000", "\ue001"   # protect braces in the user's own words from template filling
-
-
-def protect(v):
-    return v.replace("{", LB).replace("}", RB) if isinstance(v, str) else v
-
-
-def unprotect(s):
-    return s.replace(LB, "{").replace(RB, "}")
-
-
-def csv_safe(v):
-    """Stop spreadsheet apps from running a cell as a formula."""
-    v = "" if v is None else str(v)
-    return "'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
 
 OUT_WORDS = {"score": "produce a score", "rank": "rank applicants", "recommend": "recommend who should move "
              "forward", "classify": "classify applications", "filter": "screen applications against set "
@@ -110,6 +96,41 @@ def slug(s):
     return s or "person"
 
 
+LOG_COLS = ["person", "email", "location", "job", "decision", "decided", "tool", "tool_role", "reason",
+            "disclosure_due", "disclosure_sent", "channel", "notes"]
+KIT_LOG = os.path.join("ai-hiring-kit", "logs", "decisions-log.csv")
+
+
+def append_decisions(path, people, results):
+    """Add rows to a decisions log without touching existing rows (they hold disclosure_sent marks and are
+    Colorado's 3-year records). Skips a person + decision date already in the log. Returns rows added."""
+    have, keep_header = set(), True
+    if os.path.exists(path) and os.path.getsize(path):
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            for r in csv.DictReader(f):
+                who = (r.get("email") or r.get("person") or "").strip().lstrip("'").lower()
+                have.add((who, (r.get("decided") or "").strip()))
+        keep_header = False
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    if keep_header:
+        w.writerow(LOG_COLS)
+    n = 0
+    for pz, r in zip(people, results):
+        who = (pz["email"] or pz["name"] or "").strip().lower()
+        if (who, r["decided"]) in have:
+            continue
+        have.add((who, r["decided"]))
+        w.writerow([csv_safe(x) for x in (pz["name"], pz["email"], pz["place"], pz["role"] or "",
+                                          pz["decision"] or "not moving forward", r["decided"], pz["tool"]["name"],
+                                          unprotect(role_text(pz["tool"])), pz["reason"] or "", r["due"], "", "", "")])
+        n += 1
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "a", encoding="utf-8", newline="") as f:
+        f.write(buf.getvalue())
+    return n
+
+
 def pick_tool(answers, name):
     tools = answers["tools"]
     if name:
@@ -141,7 +162,10 @@ def main(argv=None):
     p.add_argument("--incomplete", help="what information was missing, if that caused the outcome")
     p.add_argument("--places", default="CO", help="ATS mode: which applicant places get letters (default CO; "
                                                   "add 'unknown' to include rows with no location)")
-    p.add_argument("--output", default="adverse-disclosures", help="folder (default adverse-disclosures)")
+    p.add_argument("--output", default="adverse-disclosures", help="folder for the letters (default adverse-disclosures)")
+    p.add_argument("--log", help="decisions log to add these decisions to (default: the kit's "
+                                 "ai-hiring-kit/logs/decisions-log.csv if it exists, else OUTPUT/decisions-log.csv). "
+                                 "Existing rows are kept; the same person + decision date is not added twice.")
     p.add_argument("--today", help="today's date for overdue checks (YYYY-MM-DD)")
     p.add_argument("--json", action="store_true")
     a = p.parse_args(argv)
@@ -232,18 +256,11 @@ def main(argv=None):
                         "decided": pz["decided"].isoformat(), "due": due.isoformat(), "days_left": days_left,
                         "status": "OVERDUE" if days_left < 0 else ("due soon" if days_left <= 7 else "ok"),
                         "file": f"letters/{b}.md", "to_fill": brackets(md), "place": pz["place"]})
-    buf = io.StringIO()
-    w = csv.writer(buf, lineterminator="\n")
-    w.writerow(["person", "email", "location", "job", "decision", "decided", "tool", "tool_role", "reason",
-                "disclosure_due", "disclosure_sent", "channel", "notes"])
-    for pz, r in zip(people, results):
-        w.writerow([csv_safe(x) for x in (pz["name"], pz["email"], pz["place"], pz["role"] or "",
-                                          pz["decision"] or "not moving forward", r["decided"], pz["tool"]["name"],
-                                          unprotect(role_text(pz["tool"])), pz["reason"] or "", r["due"], "", "", "")])
-    if results:
-        write_text(os.path.join(out, "decisions-log.csv"), buf.getvalue())
+    log = a.log or (KIT_LOG if os.path.exists(KIT_LOG) else os.path.join(out, "decisions-log.csv"))
+    added = append_decisions(log, people, results) if results else 0
     if a.json:
-        print(json.dumps({"disclaimer": DISCLAIMER, "tool": tool["name"], "output": out, "letters": results,
+        print(json.dumps({"disclaimer": DISCLAIMER, "tool": tool["name"], "output": out, "log": log,
+                          "log_rows_added": added, "letters": results,
                           "warnings": warnings}, indent=1))
         return 0
     print(f"# Colorado adverse outcome disclosures ({len(results)})\n\n> {DISCLAIMER}\n")
@@ -257,7 +274,8 @@ def main(argv=None):
         fills = sorted({f for r in results for f in r["to_fill"]})
         if fills:
             print("\nStill to fill in: " + ", ".join(fills))
-        print(f"\nWritten to {out}/ (letters/*.md and .html, decisions-log.csv).")
+        print(f"\nLetters written to {out}/letters/. Added {added} row(s) to {log} (existing rows kept); "
+              "mark disclosure_sent there when each is sent, and track it with deadlines.py.")
     if warnings:
         print("\n## Warnings\n\n" + "\n".join(f"- {x}" for x in warnings))
     return 0
