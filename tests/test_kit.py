@@ -425,5 +425,82 @@ class RealInputRegressions(unittest.TestCase):
         self.assertNotIn("IL-VIDEO", H.laws_in_play(ans))
 
 
+class PonytailRegressions(unittest.TestCase):
+    """Findings from the ponytail review and audit (2026-12-18)."""
+
+    def test_rerunning_keeps_logs(self):
+        with tempfile.TemporaryDirectory() as d:
+            run(make_kit, [SMALL, "--output", d])
+            log = os.path.join(d, "logs", "requests-log.csv")
+            wr(log, rd(log) + "R1,Ana,ana@x.test,CO,info,2027-01-05,email,,Match Score,open,,,,\n")
+            code, out, _ = run(make_kit, [SMALL, "--output", d])
+            self.assertEqual(code, 0)
+            self.assertIn("R1,Ana", rd(log))
+            self.assertIn("Kept your existing", out)
+
+    def test_letters_land_in_kit_log_without_duplicates(self):
+        with tempfile.TemporaryDirectory() as d:
+            kit = os.path.join(d, "ai-hiring-kit")
+            run(make_kit, [SMALL, "--output", kit])
+            log = os.path.join(kit, "logs", "decisions-log.csv")
+            args = [SMALL, "--tool", "Match Score", "--person", "Ana Ruiz", "--email", "ana@x.test",
+                    "--decided", "2027-01-05", "--output", os.path.join(d, "letters"), "--log", log]
+            run(adverse_letters, args)
+            text = rd(log).replace(",,,\n", ",2027-01-20,email,\n")   # mark it sent
+            wr(log, text)
+            run(adverse_letters, args)                                  # re-run: no duplicate, mark kept
+            rows = rd(log).strip().splitlines()
+            self.assertEqual(len(rows), 2, rows)
+            self.assertIn("2027-01-20", rows[1])
+            code, out, _ = run(deadlines, [log, "--today", "2027-03-01"])
+            self.assertEqual(code, 0)       # sent, so not overdue
+            run(adverse_letters, args[:8] + ["2027-01-07"] + args[9:])
+            code, out, _ = run(deadlines, [log, "--today", "2027-03-01"])
+            self.assertEqual(code, 1)       # the unsent one is overdue and the tracker sees it
+
+    def test_default_log_is_the_kits(self):
+        with tempfile.TemporaryDirectory() as d:
+            cwd = os.getcwd()
+            os.chdir(d)
+            try:
+                run(make_kit, [SMALL])
+                run(adverse_letters, [SMALL, "--tool", "Match Score", "--person", "Bo", "--decided", "2027-01-05"])
+                self.assertIn("Bo,", rd(os.path.join("ai-hiring-kit", "logs", "decisions-log.csv")))
+            finally:
+                os.chdir(cwd)
+
+    def test_rejection_words(self):
+        for st in ("Headquarters review", "Declined by candidate", "Candidate turned down offer",
+                   "Rejected by candidate", "Withdrawn"):
+            self.assertEqual(H.rejection_state(st), "no", st)
+        for st in ("DQ", "Rejected", "Declined - not qualified", "Not moving forward"):
+            self.assertEqual(H.rejection_state(st), "yes", st)
+
+    def test_weak_date_column_warns_and_reject_date_wins(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "a.csv")
+            wr(p, "Name,Status,Last Activity,Location\nAna,Rejected,2027-01-20,\"Denver, CO\"\n")
+            _, info = H.read_ats(p)
+            self.assertTrue(any("can change after the decision" in w for w in info["warnings"]))
+            wr(p, "Name,Status,Last Activity,Rejected On,Location\nAna,Rejected,2027-01-20,2027-01-05,CO\n")
+            rows, info = H.read_ats(p)
+            self.assertEqual(rows[0]["decided"], dt.date(2027, 1, 5))
+            self.assertFalse(info["warnings"])
+
+    def test_utc_timestamp_is_colorado_date(self):
+        self.assertEqual(H.parse_date("2027-01-13T02:00:00Z"), dt.date(2027, 1, 12))
+        self.assertEqual(H.parse_date("2027-01-13T02:00:00.000+00:00"), dt.date(2027, 1, 12))
+        self.assertEqual(H.parse_date("2027-01-13T15:00:00-0700"), dt.date(2027, 1, 13))
+        self.assertEqual(H.parse_date("2027-01-13T02:00:00"), dt.date(2027, 1, 13))   # no zone: as written
+
+    def test_kit_keeps_braces_in_tool_text(self):
+        ans = json.loads(rd(SMALL))
+        ans["tools"][0]["name"] = "Score {phone} v2"
+        with tempfile.TemporaryDirectory() as d:
+            run(make_kit, ["--answers", json.dumps(ans), "--output", d])
+            txt = rd(os.path.join(d, "notices", "colorado-point-of-interaction-notice.md"))
+            self.assertIn("Score {phone} v2", txt)
+
+
 if __name__ == "__main__":
     unittest.main()

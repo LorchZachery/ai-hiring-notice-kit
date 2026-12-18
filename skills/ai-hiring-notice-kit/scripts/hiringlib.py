@@ -12,6 +12,23 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lawdata import (ADMIN_OUTPUTS, DISCLAIMER, HUMAN_REVIEW, INFERENCE_OUTPUTS, LAST_CHECKED, LAWS,  # noqa: E402
                      NYC_PLACES, OUTPUT_ALIASES, PLACE_LAWS, STATE_NAMES)
 
+LB, RB = "\ue000", "\ue001"   # stand-ins that keep braces in the user's own words from template filling
+
+
+def protect(v):
+    return v.replace("{", LB).replace("}", RB) if isinstance(v, str) else v
+
+
+def unprotect(s):
+    return s.replace(LB, "{").replace(RB, "}")
+
+
+def csv_safe(v):
+    """Stop spreadsheet apps from running a cell as a formula."""
+    v = "" if v is None else str(v)
+    return "'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+
+
 BRACKET = re.compile(r"\[[^\]\n]{1,400}\]")
 
 
@@ -442,7 +459,17 @@ DATE_FORMATS = ("%Y-%m-%d", "%m/%d/%Y", "%m/%d/%y", "%Y/%m/%d", "%d %b %Y", "%b 
                 "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+def _local_tz():
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo("America/Denver")
+    except Exception:   # no tz database: Mountain Standard Time
+        return dt.timezone(dt.timedelta(hours=-7))
+
+
 def parse_date(v):
+    """Date from many formats. A timestamp with a UTC offset or Z is turned into the Colorado local date,
+    so 2027-01-13T02:00:00Z (7 pm on Jan 12 in Denver) counts as Jan 12."""
     if v is None:
         return None
     if isinstance(v, dt.datetime):
@@ -452,7 +479,17 @@ def parse_date(v):
     s = str(v).strip()
     if not s:
         return None
-    s2 = re.sub(r"([+-]\d\d:?\d\d)$", "", s) if "T" in s else s
+    m = re.fullmatch(r"(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)\s*(Z|[+-]\d{2}:?\d{2})", s)
+    if m:
+        off = m.group(3).replace("Z", "+00:00")
+        if ":" not in off:
+            off = off[:3] + ":" + off[3:]
+        try:
+            stamp = dt.datetime.fromisoformat(f"{m.group(1)}T{m.group(2)}{off}")
+            return stamp.astimezone(_local_tz()).date()
+        except ValueError:
+            pass
+    s2 = s
     for f in DATE_FORMATS:
         try:
             return dt.datetime.strptime(s2, f).date()
@@ -506,19 +543,25 @@ COLS = {
     "reason": ["rejection reason", "reject reason", "disposition reason", "reason", "archive reason",
                "disqualification reason", "rejected reason", "reason for rejection"],
     "decided": ["rejected at", "rejected on", "date rejected", "rejection date", "disqualified at",
-                "archived at", "decision date", "date", "last activity", "last activity date", "updated at",
-                "status changed", "disposition date"],
+                "disqualified on", "archived at", "archived on", "decision date", "disposition date",
+                "status changed", "status changed at", "date", "last activity", "last activity date", "updated at"],
     "location": ["location", "candidate location", "city", "address", "residence", "home location"],
     "state": ["state", "candidate state", "province", "state/province", "region"],
     "id": ["id", "candidate id", "application id", "applicant id"],
     "tool": ["tool", "ai tool", "screening tool", "source tool"],
 }
 REJECT_WORDS = ("reject", "declin", "disqualif", "not selected", "not moving forward", "unsuccessful",
-                "no hire", "not hired", "knocked out", "screened out", "dq", "turned down")
+                "no hire", "not hired", "knocked out", "screened out", "turned down")
+REJECT_RE = re.compile(r"\bdq\b|" + "|".join(re.escape(w) for w in REJECT_WORDS), re.I)
+# Date columns that may move after the decision (any later activity), so a deadline counted from them can be late.
+WEAK_DATE_COLS = ("date", "last activity", "last activity date", "updated at", "status changed",
+                  "status changed at")
 # The candidate's own choice or a good outcome, never an adverse decision.
-NOT_REJECT = re.compile(r"\bnot (?:a )?reject|\bnot disqualif|declined (?:the )?offer|offer declined|candidate "
-                        r"declin|withdr[ae]w|\bhired\b|offer accepted|accepted (?:the )?offer|\bplaced\b|"
-                        r"no longer interested|took another|accepted another|ghosted|no.?show", re.I)
+NOT_REJECT = re.compile(r"\bnot (?:a )?reject|\bnot disqualif|declined (?:the )?offer|offer declined|"
+                        r"candidate\b.{0,20}\b(?:declin|turned down|withdr|rejected (?:the|our) offer)|"
+                        r"\b(?:declined|withdrawn|rejected) by (?:the )?candidate|turned down (?:the |our )?offer|"
+                        r"withdr[ae]w|\bwithdrawn\b|\bhired\b|offer accepted|accepted (?:the |our )?offer|"
+                        r"\bplaced\b|no longer interested|took another|accepted another|ghosted|no.?show", re.I)
 TRUE_WORDS = {"true", "yes", "y", "1", "x"}
 
 
@@ -529,7 +572,7 @@ def rejection_state(status, reason="", disqualified="", rejected_on=""):
         return "no"
     if (disqualified or "").strip().lower() in TRUE_WORDS:
         return "yes"
-    if any(w in st for w in REJECT_WORDS):
+    if REJECT_RE.search(st):
         return "yes"
     if "archiv" in st:
         # Lever-style: archived means rejected only when the archive reason is an employer decision.
@@ -614,6 +657,11 @@ def read_ats(path_or_text):
         info["warnings"].append(f"{len(info['unclear'])} archived row(s) have no archive reason, so it's unclear "
                                 "whether they were rejected: " + ", ".join(info["unclear"][:10]) +
                                 (" ..." if len(info["unclear"]) > 10 else "") + ". Check them in the ATS.")
+    if "decided" in cols and _hdr(headers[cols["decided"]]) in WEAK_DATE_COLS:
+        info["weak_date"] = headers[cols["decided"]]
+        info["warnings"].append(f"The decision date comes from the '{headers[cols['decided']]}' column, which can "
+                                "change after the decision (later activity). Deadlines count from the decision, so "
+                                "check these dates or export a rejection-date column.")
     no_place = [x["name"] for x in rows if x["rejected"] and not x["place"] and x["location_raw"]]
     if no_place:
         info["warnings"].append("Couldn't tell the state for: " + ", ".join(no_place[:10]) +

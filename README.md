@@ -23,7 +23,7 @@ Probably, under Colorado's presumption: a score or ranking the hiring manager se
 California's CCPA automated decisionmaking rules (2027-01-01) need a Pre-use Notice, an opt-out or a qualifying exception, and access requests, when a tool decides without qualifying human involvement. Illinois (HB 3773, since 2026) requires notice whenever AI is used in employment decisions, and consent before AI analyzes video interviews. NYC Local Law 144 needs a bias audit within a year and notice 10 business days before use. `make_kit.py` writes the drafts each law in play asks for.
 
 ### How do I track the deadlines?
-`deadlines.py logs/requests-log.csv logs/decisions-log.csv` lists every open request and unsent disclosure by due date and flags what's overdue.
+`deadlines.py ai-hiring-kit/logs/requests-log.csv ai-hiring-kit/logs/decisions-log.csv` lists every open request and unsent disclosure by due date and flags what's overdue.
 
 ## Install
 
