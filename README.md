@@ -35,6 +35,21 @@ npx skills add LorchZachery/ai-hiring-notice-kit
 
 Claude Code: `/plugin marketplace add LorchZachery/ai-hiring-notice-kit`, then `/plugin install ai-hiring-notice-kit`.
 
+### Remote MCP server: ChatGPT, Claude and other apps, nothing to install
+
+The same scripts also run as a free remote MCP server. No account, no sign-in:
+
+```text
+https://hiring-mcp.lorchlabs.com/mcp
+```
+
+- **ChatGPT**: open **Plugins**, choose **+**, then **Add custom MCP server**, paste the URL and pick **No authentication**.
+- **Claude**: **Customize > Connectors > Add custom connector**, paste the URL, choose **No sign-in**.
+- **Claude Code**: `claude mcp add --transport http ai-hiring-notice-kit https://hiring-mcp.lorchlabs.com/mcp`
+- **Codex**: `codex mcp add ai-hiring-notice-kit --url https://hiring-mcp.lorchlabs.com/mcp`
+
+Files are processed in memory and deleted when the tool finishes. Setup for VS Code, Cursor and other clients: [lorchlabs.com/mcp](https://lorchlabs.com/mcp).
+
 ## Example
 
 ```text
