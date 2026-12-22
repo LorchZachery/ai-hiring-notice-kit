@@ -17,7 +17,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from hiringlib import (DISCLAIMER, LAST_CHECKED, LAWS, InputError, brackets, fill, inventory,  # noqa: E402
+from hiringlib import (write_keep_edits, DISCLAIMER, LAST_CHECKED, LAWS, InputError, brackets, fill, inventory,  # noqa: E402
                        laws_in_play, load_answers, md_table, md_to_html, protect, today_arg, unprotect,
                        write_text)
 
@@ -348,18 +348,21 @@ def build(answers, out_dir, only=None, fmt=("md", "html"), today=None):
                                                      if any(t in v for v in covered.values())])
     if "CO" in laws:
         docs["logs/human-review-record"] = review_record()
-    written, fills = [], {}
+    written, fills, kept = [], {}, []
     for name, md in docs.items():
         text = unprotect(fill(md, vals))
         fills[name] = brackets(text)
         if "md" in fmt:
-            write_text(os.path.join(out_dir, name + ".md"), text)
-            written.append(name + ".md")
+            path = os.path.join(out_dir, name + ".md")
+            if name.startswith("logs/") and os.path.exists(path) and os.path.getsize(path):
+                kept.append(name + ".md")  # a filled-in record: never overwrite
+            else:
+                path = write_keep_edits(path, text)
+            written.append(os.path.relpath(path, out_dir).replace(os.sep, "/"))
         if "html" in fmt and not name.startswith("logs/"):
             title = text.splitlines()[0].lstrip("# ").strip()
-            write_text(os.path.join(out_dir, name + ".html"), md_to_html(text, title))
-            written.append(name + ".html")
-    kept = []
+            path = write_keep_edits(os.path.join(out_dir, name + ".html"), md_to_html(text, title))
+            written.append(os.path.relpath(path, out_dir).replace(os.sep, "/"))
     if laws:
         # The logs are the employer's records (3 years in Colorado): never overwrite one that exists.
         for name, cols in (("logs/requests-log.csv", REQ_COLS), ("logs/decisions-log.csv", DEC_COLS)):
@@ -429,4 +432,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for _s in (sys.stdout, sys.stderr):  # Windows pipes default to cp1252, which can't print emoji
+        if hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())

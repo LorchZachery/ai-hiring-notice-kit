@@ -502,5 +502,82 @@ class PonytailRegressions(unittest.TestCase):
             self.assertIn("Score {phone} v2", txt)
 
 
+class KitReviewRegressions(unittest.TestCase):
+    """Kit ponytail review and audit, 2026-12-21."""
+    ONE = [SMALL, "--tool", "Knockout questions", "--person", "Ella Moore", "--decided", "2027-01-21",
+           "--reason", "Not available weekends"]
+
+    def test_8_someone_else_hired_is_still_a_rejection(self):
+        self.assertEqual(H.rejection_state("Rejected", "Another candidate was hired"), "yes")
+        self.assertEqual(H.rejection_state("Archived", "Hired someone with more experience"), "yes")
+        self.assertEqual(H.rejection_state("Hired", ""), "no")
+        self.assertEqual(H.rejection_state("Archived", "Withdrew"), "no")
+
+    def test_9_place_without_comma_and_remote_with_state_column(self):
+        self.assertEqual(H.place_code("Denver CO"), "CO")
+        self.assertEqual(H.place_code("Denver CO 80202"), "CO")
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "ats.csv")
+            wr(p, "Name,Email,Location,State,Status\nAl Diaz,al@example.com,Remote - US,CO,Rejected\n")
+            rows, _ = H.read_ats(p)
+        self.assertEqual(rows[0]["place"], "CO")
+
+    def test_10_no_attribute_injection(self):
+        out = H.md_to_html('[x](https://a.example/"onmouseover="alert(1))', "t")
+        self.assertNotIn('"onmouseover="', out)
+        self.assertIn("&quot;", out)
+
+    def test_11_rerun_keeps_edited_letter(self):
+        with tempfile.TemporaryDirectory() as d:
+            run(adverse_letters, self.ONE + ["--output", d])
+            path = os.path.join(d, "letters", "ella-moore.md")
+            wr(path, rd(path) + "\nEdited by HR.\n")
+            run(adverse_letters, self.ONE + ["--output", d])
+            self.assertIn("Edited by HR.", rd(path))
+            self.assertTrue(os.path.exists(os.path.join(d, "letters", "ella-moore.new.md")))
+
+    def test_12_rerun_keeps_filled_review_record(self):
+        with tempfile.TemporaryDirectory() as d:
+            run(make_kit, [SMALL, "--output", d])
+            rec = os.path.join(d, "logs", "human-review-record.md")
+            wr(rec, "Filled in by HR\n")
+            run(make_kit, [SMALL, "--output", d])
+            self.assertEqual(rd(rec), "Filled in by HR\n")
+
+    def test_13_log_append_no_newline_and_cp1252(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "decisions-log.csv")
+            with open(log, "wb") as f:
+                f.write((",".join(adverse_letters.LOG_COLS) + "\r\nJos\xe9 N\xfa\xf1ez,jose@example.com,CO")
+                        .encode("cp1252"))
+            code, _, _ = run(adverse_letters, self.ONE + ["--output", d, "--log", log])
+            self.assertEqual(code, 0)
+            with open(log, "rb") as f:
+                raw = f.read().decode("cp1252")
+            self.assertIn("Jos\xe9 N\xfa\xf1ez,jose@example.com,CO\n", raw)
+            self.assertIn("Ella Moore", raw.splitlines()[-1])
+
+
+class AuditFixes(unittest.TestCase):
+    """Skill audit, 2026-12-21."""
+    def test_folder_and_odd_encodings(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(H.InputError):
+                H.load_answers(d)
+            with self.assertRaises(H.InputError):
+                deadlines.read_csv(d)
+            with self.assertRaises(H.InputError):
+                H.read_ats(d)
+            with open(SMALL, encoding="utf-8") as f:
+                small = f.read()
+            for enc in ("utf-16", "cp1252"):
+                p = os.path.join(d, enc + ".json")
+                wr(p, small.encode(enc, "replace"))
+                self.assertEqual(H.load_answers(p)[0], H.load_answers(SMALL)[0])
+            p = os.path.join(d, "log.csv")
+            wr(p, "person,request_type\nJos\u00e9,access,extra\n".encode("cp1252"))
+            self.assertEqual("Jos\u00e9", deadlines.read_csv(p)[0]["person"])
+
+
 if __name__ == "__main__":
     unittest.main()
