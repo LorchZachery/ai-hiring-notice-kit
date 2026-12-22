@@ -78,6 +78,10 @@ TEMPLATE = {
 }
 
 
+US_STATE_CODES = set("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ "
+                     "NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split())
+
+
 def place_code(value):
     """'Colorado', 'co', 'Denver, CO' -> 'CO'; 'New York, NY' / 'Brooklyn' -> 'NYC'; unknown -> ''."""
     if value is None:
@@ -91,6 +95,13 @@ def place_code(value):
                      r"(?:,\s*(?:us|usa|united states))?\s*$", low)
     abbr = {"colo": "CO", "calif": "CA", "ill": "IL", "del": "DE", "md": "MD"}
     tail_code = (abbr.get(tail.group(1)) or tail.group(1).upper()) if tail else ""
+    if not tail_code:
+        # "Denver CO" with no comma: a trailing word that is a US state code
+        sp = re.search(r"\s([a-z]{2})(?:\s+\d{5}(?:-\d{4})?)?$", low)
+        if sp and sp.group(1).upper() in US_STATE_CODES:
+            tail_code = sp.group(1).upper()
+    if tail_code and tail_code not in US_STATE_CODES and tail_code != "NYC":
+        tail_code = ""  # "Remote - US", "London, UK": no US state
     if tail_code and tail_code != "NY":
         return tail_code
     if low in NYC_PLACES or re.search(r"\b(brooklyn|manhattan|queens|bronx|staten island|new york city|nyc)\b",
@@ -156,8 +167,7 @@ def load_answers(path_or_text, today=None):
     else:
         text = path_or_text
         if os.path.exists(str(path_or_text)):
-            with open(path_or_text, encoding="utf-8-sig") as f:
-                text = f.read()
+            text = read_text_any(path_or_text)[0]
         elif re.search(r"\.(json|txt)$", str(text).strip(), re.I) and not str(text).lstrip().startswith("{"):
             raise InputError(f"Answers file not found: {text}")
         try:
@@ -562,13 +572,19 @@ NOT_REJECT = re.compile(r"\bnot (?:a )?reject|\bnot disqualif|declined (?:the )?
                         r"\b(?:declined|withdrawn|rejected) by (?:the )?candidate|turned down (?:the |our )?offer|"
                         r"withdr[ae]w|\bwithdrawn\b|\bhired\b|offer accepted|accepted (?:the |our )?offer|"
                         r"\bplaced\b|no longer interested|took another|accepted another|ghosted|no.?show", re.I)
+OTHER_HIRED = re.compile(r"\b(?:hired|placed|selected|chose|went with|moved forward with)\s+(?:someone|somebody|"
+                         r"another|other|a different|an internal|a more)\w*|\b(?:another|other|different|internal)\s+"
+                         r"(?:candidate|applicant|person|hire)s?\s+(?:was |were |got |has been )?(?:hired|placed|"
+                         r"selected)|\bposition\s+(?:was\s+|has been\s+)?(?:filled|hired)", re.I)
 TRUE_WORDS = {"true", "yes", "y", "1", "x"}
 
 
 def rejection_state(status, reason="", disqualified="", rejected_on=""):
     """Return 'yes', 'no' or 'unclear' for one ATS row."""
     st, rs = (status or "").lower(), (reason or "").lower()
-    if NOT_REJECT.search(st) or NOT_REJECT.search(rs):
+    # "another candidate was hired" / "position filled" is about someone else: it doesn't undo a rejection
+    rs_self = OTHER_HIRED.sub(" ", rs)
+    if NOT_REJECT.search(st) or (NOT_REJECT.search(rs_self) and not REJECT_RE.search(st)):
         return "no"
     if (disqualified or "").strip().lower() in TRUE_WORDS:
         return "yes"
@@ -602,6 +618,8 @@ def map_columns(headers):
 def read_ats(path_or_text):
     """Read an ATS export (CSV/TSV text or path). Returns (rows, info)."""
     text = path_or_text
+    if os.path.isdir(str(path_or_text)):
+        raise InputError(f"{path_or_text} is a folder. Pass the CSV file inside it.")
     if os.path.exists(str(path_or_text)):
         with open(path_or_text, "rb") as f:
             data = f.read()
@@ -635,7 +653,9 @@ def read_ats(path_or_text):
             return r[cols[k]].strip() if k in cols else ""
         name = g("name") or " ".join(x for x in (g("first"), g("last")) if x)
         state_val = g("state")
-        place = place_code(g("location")) or (place_code(state_val) if place_code(state_val) else "")
+        loc_code, st_code = place_code(g("location")), place_code(state_val)
+        # a State column beats a location that names no US state ("Remote - US")
+        place = loc_code if (loc_code in US_STATE_CODES or loc_code == "NYC" or not st_code) else st_code
         status = g("status")
         rejected_on = g("decided") if "decided" in cols and re.search(
             r"reject|disqualif", headers[cols["decided"]], re.I) else ""
@@ -699,7 +719,7 @@ def md_to_html(md, title):
     out, para, in_ul, in_table = [], [], False, False
 
     def inline(s):
-        s = html.escape(s, quote=False)
+        s = html.escape(s, quote=True)
         s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
         s = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+|mailto:[^)\s]+)\)", r'<a href="\2">\1</a>', s)
         s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
@@ -773,6 +793,37 @@ def write_text(path, text):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
+
+
+def write_keep_edits(path, text):
+    """Write `text` to `path`, but never over a file the user already edited: if `path` exists with other
+    content, write `<name>.new<ext>` next to it instead. Returns the path written."""
+    if os.path.exists(path):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            if f.read() == text:
+                return path
+        root, ext = os.path.splitext(path)
+        path = root + ".new" + ext
+    write_text(path, text)
+    return path
+
+
+def read_text_any(path):
+    """Read a text file saved as UTF-8 or by Excel on Windows (cp1252). Returns (text, encoding)."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError as e:
+        raise InputError(f"Can't read {path}: " + ("it is a folder; pass the file inside it." if os.path.isdir(path)
+                                                   else (e.strerror or str(e)) + "."))
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return raw.decode("utf-16", "replace"), "utf-16-le" if raw[0] == 0xff else "utf-16-be"
+    for enc in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            return raw.decode(enc), enc
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", "replace"), "utf-8"
 
 
 def today_arg(s):

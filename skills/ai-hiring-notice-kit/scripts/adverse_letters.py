@@ -21,7 +21,7 @@ import sys
 import unicodedata
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from hiringlib import (DISCLAIMER, InputError, brackets, csv_safe, deadline, fill, load_answers,  # noqa: E402
+from hiringlib import (read_text_any, write_keep_edits, DISCLAIMER, InputError, brackets, csv_safe, deadline, fill, load_answers,  # noqa: E402
                        md_table, md_to_html, parse_date, place_code, protect, read_ats, reading, today_arg,
                        unprotect, write_text)
 from lawdata import LAWS, PLACE_LAWS  # noqa: E402
@@ -96,21 +96,23 @@ def slug(s):
     return s or "person"
 
 
-LOG_COLS = ["person", "email", "location", "job", "decision", "decided", "tool", "tool_role", "reason",
-            "disclosure_due", "disclosure_sent", "channel", "notes"]
+from make_kit import DEC_COLS as LOG_COLS  # noqa: E402  (one column list for both scripts)
 KIT_LOG = os.path.join("ai-hiring-kit", "logs", "decisions-log.csv")
 
 
 def append_decisions(path, people, results):
     """Add rows to a decisions log without touching existing rows (they hold disclosure_sent marks and are
     Colorado's 3-year records). Skips a person + decision date already in the log. Returns rows added."""
-    have, keep_header = set(), True
+    have, keep_header, enc, lead = set(), True, "utf-8", ""
     if os.path.exists(path) and os.path.getsize(path):
-        with open(path, encoding="utf-8-sig", newline="") as f:
-            for r in csv.DictReader(f):
-                who = (r.get("email") or r.get("person") or "").strip().lstrip("'").lower()
-                have.add((who, (r.get("decided") or "").strip()))
+        text, enc = read_text_any(path)
+        enc = "utf-8" if enc == "utf-8-sig" else enc
+        for r in csv.DictReader(io.StringIO(text, newline="")):
+            who = (r.get("email") or r.get("person") or "").strip().lstrip("'").lower()
+            have.add((who, (r.get("decided") or "").strip()))
         keep_header = False
+        if not text.endswith(("\n", "\r")):
+            lead = "\n"  # Excel saves the last row with no line break
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\n")
     if keep_header:
@@ -126,8 +128,9 @@ def append_decisions(path, people, results):
                                           unprotect(role_text(pz["tool"])), pz["reason"] or "", r["due"], "", "", "")])
         n += 1
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "a", encoding="utf-8", newline="") as f:
-        f.write(buf.getvalue())
+    if n or keep_header:
+        with open(path, "a", encoding=enc, errors="replace", newline="") as f:
+            f.write(lead + buf.getvalue())
     return n
 
 
@@ -249,15 +252,21 @@ def main(argv=None):
         while b in used:
             b, n = f"{base}-{n}", n + 1
         used.add(b)
-        write_text(os.path.join(out, "letters", b + ".md"), md)
-        write_text(os.path.join(out, "letters", b + ".html"), md_to_html(md, "About the decision on your application"))
+        md_path = write_keep_edits(os.path.join(out, "letters", b + ".md"), md)
+        write_keep_edits(os.path.join(out, "letters", b + ".html"), md_to_html(md, "About the decision on your application"))
+        if md_path.endswith(".new.md"):
+            warnings.append(f"letters/{b}.md was already there with your edits; the new draft is letters/{b}.new.md")
         days_left = (due - today).days
         results.append({"tool": pz["tool"]["name"], "person": pz["name"], "email": pz["email"], "job": pz["role"] or "",
                         "decided": pz["decided"].isoformat(), "due": due.isoformat(), "days_left": days_left,
                         "status": "OVERDUE" if days_left < 0 else ("due soon" if days_left <= 7 else "ok"),
-                        "file": f"letters/{b}.md", "to_fill": brackets(md), "place": pz["place"]})
+                        "file": "letters/" + os.path.basename(md_path), "to_fill": brackets(md), "place": pz["place"]})
     log = a.log or (KIT_LOG if os.path.exists(KIT_LOG) else os.path.join(out, "decisions-log.csv"))
-    added = append_decisions(log, people, results) if results else 0
+    try:
+        added = append_decisions(log, people, results) if results else 0
+    except (OSError, csv.Error) as e:
+        added = 0
+        warnings.append(f"Couldn't add these decisions to {log} ({e}); add them by hand. The letters were written.")
     if a.json:
         print(json.dumps({"disclaimer": DISCLAIMER, "tool": tool["name"], "output": out, "log": log,
                           "log_rows_added": added, "letters": results,
@@ -282,4 +291,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    for _s in (sys.stdout, sys.stderr):  # Windows pipes default to cp1252, which can't print emoji
+        if hasattr(_s, "reconfigure"):
+            _s.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())
