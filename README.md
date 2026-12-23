@@ -10,6 +10,8 @@ Works with **Claude Code, Claude.ai, ChatGPT, OpenAI Codex, Cursor, GitHub Copil
 
 **Guide and FAQ:** [lorchlabs.com/skills/ai-hiring-notice-kit](https://lorchlabs.com/skills/ai-hiring-notice-kit)
 
+> **Part of the [Business Compliance Kit](https://github.com/LorchZachery/business-compliance-kit).** This skill also ships in the free kit with seven other small-business compliance skills: 1099 contractor sorting, California's right to a human, app store age laws, Android developer verification, app launch review, California SaaS sales tax and debt collector call rules. Install all eight with `npx skills add LorchZachery/business-compliance-kit`, or connect ChatGPT and other MCP clients to `https://compliance-mcp.lorchlabs.com/mcp`. [Kit guide on lorchlabs.com](https://lorchlabs.com/skills/business-compliance-kit).
+
 ## Questions it answers
 
 ### What does the Colorado AI Act (SB 26-189) require of employers?
